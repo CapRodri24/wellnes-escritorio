@@ -1,0 +1,12 @@
+node_modules/
+release/
+front/dist/
+# Nunca subir datos de conexión ni secretos
+.env
+.env.local
+back/.env*
+*.log
+# Esquema y migraciones de la base: viven en wellness-front, no hacen falta aquí
+# (base.sql trae un usuario admin de ejemplo con su hash)
+front/base.sql
+front/update.sql

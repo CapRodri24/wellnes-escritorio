@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self'" />
+  <title>Wellness Escritorio</title>
+  <link rel="stylesheet" href="estilos.css" />
+</head>
+<body>
+  <main class="tarjeta">
+    <img class="logo" src="icono.png" alt="" />
+    <h1 id="titulo">Iniciando Wellness Gym...</h1>
+    <p id="detalle">Preparando el sistema, un momento.</p>
+    <div id="girando" class="girando"></div>
+
+    <div id="acciones" hidden>
+      <div class="botones">
+        <button id="reintentar" class="primario">Reintentar</button>
+        <button id="configurar">Cambiar conexión</button>
+      </div>
+      <div class="botones">
+        <button id="registro">Abrir registro de errores</button>
+        <button id="salir">Salir</button>
+      </div>
+      <details id="detalles" hidden>
+        <summary>Detalle técnico</summary>
+        <pre id="log"></pre>
+      </details>
+    </div>
+  </main>
+  <script src="estado.js"></script>
+</body>
+</html>

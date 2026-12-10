@@ -1,0 +1,88 @@
+{
+  "name": "wellness-escritorio",
+  "productName": "Wellness Escritorio",
+  "version": "1.0.0",
+  "description": "Wellness Gym - aplicación de escritorio",
+  "author": "SpiderLabs Systems",
+  "private": true,
+  "main": "electron/main.cjs",
+  "scripts": {
+    "sincronizar": "node scripts/sincronizar.cjs",
+    "instalar": "npm install && npm install --prefix front && npm install --prefix back --omit=dev",
+    "build:front": "npm run build --prefix front",
+    "dev": "npm run build:front && electron .",
+    "start": "electron .",
+    "dist": "npm run build:front && electron-builder --win --publish never",
+    "pack": "npm run build:front && electron-builder --win --dir --publish never",
+    "release": "npm run build:front && electron-builder --win --publish always"
+  },
+  "dependencies": {
+    "pg": "^8.17.1",
+    "electron-updater": "6.8.11"
+  },
+  "devDependencies": {
+    "electron": "45.6.1",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "com.spiderlabs.wellnessescritorio",
+    "productName": "Wellness Escritorio",
+    "executableName": "WellnessEscritorio",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "electron/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "front/dist",
+        "to": "front"
+      },
+      {
+        "from": "back",
+        "to": "back",
+        "filter": [
+          "**/*",
+          "!.env*",
+          "!node_modules/**"
+        ]
+      },
+      {
+        "from": "back/node_modules",
+        "to": "back/node_modules",
+        "filter": [
+          "**/*",
+          "!.cache/**"
+        ]
+      }
+    ],
+    "win": {
+      "target": "nsis",
+      "icon": "build/icon.ico"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "createDesktopShortcut": "always",
+      "createStartMenuShortcut": true,
+      "shortcutName": "Wellness Escritorio",
+      "runAfterFinish": true,
+      "deleteAppDataOnUninstall": false
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "CapRodri24",
+        "repo": "wellnes-escritorio",
+        "releaseType": "draft"
+      }
+    ]
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/CapRodri24/wellnes-escritorio.git"
+  }
+}

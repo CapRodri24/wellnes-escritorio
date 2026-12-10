@@ -1,0 +1,84 @@
+name: Publicar Wellness Escritorio
+
+# Cada push a main compila y publica una versión nueva en Releases.
+# Las PCs con la app instalada la detectan y se actualizan solas.
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "**.md"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+# Si se hacen varios push seguidos, se publican de a uno y en orden
+concurrency:
+  group: publicar
+  cancel-in-progress: false
+
+jobs:
+  publicar:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+    steps:
+      - name: Descargar código
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Preparar Node
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            front/package-lock.json
+            back/package-lock.json
+
+      - name: Instalar dependencias
+        run: |
+          npm ci
+          npm ci --prefix front
+          npm ci --prefix back --omit=dev
+
+      - name: Calcular versión
+        id: version
+        run: node scripts/version.cjs
+
+      # El Release se crea UNA vez, como borrador, antes de subir archivos.
+      # (electron-builder lo creaba en paralelo por cada archivo y chocaba)
+      - name: Crear el Release en borrador
+        shell: pwsh
+        run: |
+          $tag = "v${{ steps.version.outputs.version }}"
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $tag --draft --target "$env:GITHUB_SHA" --title $tag --notes "Wellness Escritorio $tag"
+            if ($LASTEXITCODE -ne 0) { exit 1 }
+          }
+          exit 0
+
+      - name: Compilar el front
+        run: npm run build:front
+
+      - name: Crear instalador y subirlo al borrador
+        run: npx electron-builder --win --publish always
+
+      # Solo se publica si se subieron todos los archivos
+      - name: Publicar el Release
+        shell: pwsh
+        run: |
+          $tag = "v${{ steps.version.outputs.version }}"
+          $archivos = gh release view $tag --json assets --jq '.assets[].name'
+          foreach ($f in @('latest.yml')) {
+            if ($archivos -notcontains $f) { Write-Error "Falta $f en el Release"; exit 1 }
+          }
+          if (-not ($archivos | Where-Object { $_ -like '*.exe' })) { Write-Error "Falta el instalador"; exit 1 }
+          gh release edit $tag --draft=false --latest
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          "Publicada la versión $tag" >> $env:GITHUB_STEP_SUMMARY
