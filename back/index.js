@@ -24,6 +24,9 @@ app.use(cabecerasSeguras);
 // Orígenes exactos. Se pueden agregar más con CORS_ORIGINS (separados por coma)
 const allowedOrigins = new Set([
   "http://localhost:8080",
+  "https://wellnesgym.netlify.app",
+  "https://wellnessgym.spiderlabsystems.com",
+  "https://wellness-back.onrender.com",
   // Dominios de producción de Wellness: agregarlos con CORS_ORIGINS
   ...(process.env.CORS_ORIGINS || "")
     .split(",")
@@ -91,7 +94,6 @@ const UneteAhoraRoutes = require("./src/routes/UneteAhoraRoutes");
 const Planes = require("./src/routes/PlanesRoutes");
 const sidebarPasswordRoutes = require("./src/routes/sidebarPasswordRoutes");
 const cuponesRoutes = require("./src/routes/cuponesRoutes");
-const zumbaRoutes = require("./src/routes/zumbaRoutes");
 const sucursalesRoutes = require("./src/routes/sucursalesroutes");
 
 
@@ -134,7 +136,6 @@ app.use(
 app.use("/api/planes", Planes);
 app.use("/api/password", soloStaff, sidebarPasswordRoutes);
 app.use("/api/cupones", soloAdmin, cuponesRoutes);
-app.use("/api/zumba", operacion, zumbaRoutes);
 app.use("/api/sucursales", sucursalesRoutes);
 
 // ============================================
