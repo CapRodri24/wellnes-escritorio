@@ -1,5 +1,46 @@
 // server/services/memberslistservice.js
 const { query, pool } = require("../../db");
+const { hoyLaPaz } = require("../utils/fechas");
+const {
+  bloquearCupos,
+  comprobarCupo,
+  sqlTextoHorario,
+} = require("./horariosCoachService");
+
+const errorHttp = (statusCode, message) =>
+  Object.assign(new Error(message), { statusCode });
+
+// ============================================
+// HELPER: ¿puede este usuario modificar a esta persona?
+// - Solo clientes: los empleados se gestionan en Empleados (solo admin).
+// - Recepción: solo clientes de su sucursal o que aún no tengan inscripción.
+// ============================================
+const verificarClienteEditable = async (id, usuario = {}) => {
+  if (!/^\d+$/.test(String(id))) throw errorHttp(400, "Miembro inválido");
+  const esAdmin = usuario.rol === "admin";
+  const result = await query(
+    `SELECT
+       EXISTS (SELECT 1 FROM empleados e
+               WHERE e.persona_id = p.id AND e.estado IN (0, 1)) AS es_empleado,
+       (NOT EXISTS (SELECT 1 FROM inscripciones i
+                    WHERE i.persona_id = p.id AND i.estado = 1)
+        OR EXISTS (SELECT 1 FROM inscripciones i
+                   WHERE i.persona_id = p.id AND i.estado = 1
+                     AND i.sucursal_id = $2::int)) AS de_su_sucursal
+     FROM personas p
+     WHERE p.id = $1 AND p.estado = 0`,
+    [id, usuario.sucursalId || null]
+  );
+  if (result.rows.length === 0) {
+    throw errorHttp(404, "Miembro no encontrado o ya está eliminado");
+  }
+  if (result.rows[0].es_empleado) {
+    throw errorHttp(403, "Es un empleado: se modifica desde Empleados");
+  }
+  if (!esAdmin && !result.rows[0].de_su_sucursal) {
+    throw errorHttp(403, "Este miembro pertenece a otra sucursal");
+  }
+};
 
 // ============================================
 // HELPER: construir WHERE base (reusado por getMembers y getAllMembers)
@@ -32,6 +73,7 @@ function buildWhereConditions({
   );
 
   whereConditions.push(`p.estado = 0`);
+  whereConditions.push(`i.estado = 1`);
 
   if (searchTerm && searchTerm.trim() !== "") {
     paramCount++;
@@ -288,6 +330,7 @@ const getMembers = async (
           c.sucursal_id,
           c.servicio_nombre,
           c.ingresos_disponibles,
+          ${sqlTextoHorario("c.inscripcion_id")} AS horario,
           TO_CHAR(c.fecha_inicio, 'YYYY-MM-DD') AS fecha_inicio,
           TO_CHAR(c.fecha_vencimiento, 'YYYY-MM-DD') AS fecha_vencimiento,
           CASE WHEN c.es_activa THEN 'active' ELSE 'inactive' END AS servicio_status,
@@ -316,6 +359,7 @@ const getMembers = async (
         expirationDate: svc.fecha_vencimiento,
         status: svc.servicio_status,
         ingresos_disponibles: svc.ingresos_disponibles,
+        horario: svc.horario,
       });
     });
 
@@ -426,6 +470,7 @@ const getAllMembers = async (
         c.sucursal_name,
         c.servicio_nombre,
         c.ingresos_disponibles,
+        ${sqlTextoHorario("c.inscripcion_id")} AS horario,
         TO_CHAR(c.fecha_inicio, 'YYYY-MM-DD') AS fecha_inicio,
         TO_CHAR(c.fecha_vencimiento, 'YYYY-MM-DD') AS fecha_vencimiento,
         CASE WHEN c.es_activa THEN 'active' ELSE 'inactive' END AS servicio_status,
@@ -482,6 +527,7 @@ const getAllMembers = async (
           expirationDate: row.fecha_vencimiento,
           status: row.servicio_status,
           ingresos_disponibles: row.ingresos_disponibles,
+          horario: row.horario,
         });
       }
     });
@@ -497,16 +543,25 @@ const getAllMembers = async (
 // ============================================
 // EDIT MEMBER
 // ============================================
-const editMember = async (id, nombres, apellidos, ci, phone) => {
+const editMember = async (id, nombres, apellidos, ci, phone, usuario) => {
   try {
+    await verificarClienteEditable(id, usuario);
+
+    // El CI es único también entre eliminados y empleados
     const checkCiQuery = `
-      SELECT id, nombres, apellidos, ci, telefono, fecha_nacimiento
-      FROM personas WHERE ci = $1 AND id != $2 AND estado = 0
+      SELECT id, nombres, apellidos, ci, telefono, fecha_nacimiento, estado
+      FROM personas WHERE UPPER(ci) = UPPER($1) AND id != $2
     `;
     const ciResult = await query(checkCiQuery, [ci, id]);
 
     if (ciResult.rows.length > 0) {
-      const existingPerson = ciResult.rows[0];
+      const { estado, ...existingPerson } = ciResult.rows[0];
+      if (estado !== 0) {
+        throw errorHttp(
+          409,
+          "Ese CI ya pertenece a un empleado o a un cliente eliminado"
+        );
+      }
       const error = new Error("La persona ya existe con este número de cédula");
       error.existingPerson = existingPerson;
       throw error;
@@ -517,7 +572,7 @@ const editMember = async (id, nombres, apellidos, ci, phone) => {
       UPDATE personas 
       SET nombres = $1, apellidos = $2, ci = $3, telefono = $4
       WHERE id = $5 AND estado = 0
-      RETURNING *
+      RETURNING id, nombres, apellidos, ci, telefono
     `;
 
     const result = await query(updateQuery, [
@@ -529,13 +584,16 @@ const editMember = async (id, nombres, apellidos, ci, phone) => {
     ]);
 
     if (result.rows.length === 0) {
-      throw new Error("Miembro no encontrado o ya está eliminado");
+      throw errorHttp(404, "Miembro no encontrado o ya está eliminado");
     }
 
     return result.rows[0];
   } catch (error) {
     console.error("Error en editMember service:", error);
-    if (error.message.includes("La persona ya existe")) {
+    if (error.code === "23505") {
+      throw errorHttp(409, "Ese CI ya está registrado");
+    }
+    if (error.statusCode || error.message.includes("La persona ya existe")) {
       throw error;
     }
     throw new Error(
@@ -548,6 +606,12 @@ const editMember = async (id, nombres, apellidos, ci, phone) => {
 // ✅ Admin y recepcionista pueden editar siempre
 // ✅ Registra el movimiento en movimientos_fechas_inscripcion
 // ============================================
+const esFechaValida = (s) => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(s))) return false;
+  const d = new Date(`${s}T00:00:00Z`);
+  return !isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s;
+};
+
 const updateInscriptionDates = async (
   personaId,
   serviceName,
@@ -555,6 +619,7 @@ const updateInscriptionDates = async (
   expirationDate,
   userContext = {}
 ) => {
+  // sucursalId: sucursal de la inscripción a cambiar (recepción: la suya)
   const { usuarioId, sucursalId } = userContext;
   const motivo = String(userContext.motivo || "").trim();
 
@@ -566,12 +631,22 @@ const updateInscriptionDates = async (
     err.statusCode = 400;
     throw err;
   }
+  if (!/^\d+$/.test(String(personaId))) {
+    throw errorHttp(400, "Miembro inválido");
+  }
+  if (!esFechaValida(startDate) || !esFechaValida(expirationDate)) {
+    throw errorHttp(400, "Las fechas deben tener el formato AAAA-MM-DD");
+  }
+  if (expirationDate < startDate) {
+    throw errorHttp(400, "El vencimiento no puede ser anterior al inicio");
+  }
 
   // El cambio y su registro van juntos: si no se puede registrar el
   // movimiento (con su motivo), tampoco se cambian las fechas.
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
+    await bloquearCupos(client);
 
     // 1) Buscar la inscripción (activa o no)
     const findResult = await client.query(
@@ -583,20 +658,24 @@ const updateInscriptionDates = async (
         i.sucursal_id,
         TO_CHAR(i.fecha_inicio, 'YYYY-MM-DD') AS fecha_inicio,
         TO_CHAR(i.fecha_vencimiento, 'YYYY-MM-DD') AS fecha_vencimiento,
-        i.estado_inscripcion
+        i.estado_inscripcion,
+        s.multisucursal
       FROM inscripciones i
       INNER JOIN servicios s ON i.servicio_id = s.id
       WHERE i.persona_id = $1 AND s.nombre = $2 AND i.estado = 1
-      ORDER BY i.id DESC
+        AND ($3::int IS NULL OR i.sucursal_id = $3::int)
+      -- Mismo orden que la lista: se cambia la inscripción que se ve
+      ORDER BY (i.estado_inscripcion = 'activo') DESC,
+               i.fecha_vencimiento DESC, i.id DESC
       LIMIT 1
       FOR UPDATE OF i
       `,
-      [personaId, serviceName]
+      [personaId, serviceName, sucursalId ? Number(sucursalId) : null]
     );
 
     if (findResult.rows.length === 0) {
       const err = new Error(
-        `No se encontró inscripción para la persona ${personaId} con el servicio ${serviceName}`
+        `No se encontró una inscripción de ${serviceName} en esta sucursal`
       );
       err.statusCode = 404;
       throw err;
@@ -616,20 +695,58 @@ const updateInscriptionDates = async (
       throw err;
     }
 
-    // 2) Actualizar fechas
+    // Un plan multisucursal tiene una fila por sucursal: se cambian todas,
+    // si no, en las demás sucursales seguiría con las fechas viejas.
+    const filas = inscripcion.multisucursal
+      ? (
+          await client.query(
+            `SELECT id FROM inscripciones
+             WHERE persona_id = $1 AND servicio_id = $2 AND estado = 1
+               AND fecha_inicio = $3::date AND fecha_vencimiento = $4::date
+               AND (id = $5 OR sucursal_id <> $6)
+             ORDER BY id
+             FOR UPDATE`,
+            [
+              inscripcion.persona_id,
+              inscripcion.servicio_id,
+              fechaInicioAnterior,
+              fechaVencimientoAnterior,
+              inscripcion.id,
+              inscripcion.sucursal_id,
+            ]
+          )
+        ).rows.map((r) => r.id)
+      : [inscripcion.id];
+
+    // 2) Actualizar fechas y recalcular el estado con las nuevas fechas:
+    //    si se amplía el vencimiento (permiso / días de reposición) vuelve a
+    //    'activo'; si se acorta o se mueve el inicio al futuro, 'inactivo'.
+    //    Sin ingresos disponibles sigue inactiva aunque la fecha alcance.
     const result = await client.query(
       `
-      UPDATE inscripciones
-      SET fecha_inicio = $1::date, fecha_vencimiento = $2::date
-      WHERE id = $3
-      RETURNING 
-        id, 
-        TO_CHAR(fecha_inicio, 'YYYY-MM-DD') AS fecha_inicio, 
-        TO_CHAR(fecha_vencimiento, 'YYYY-MM-DD') AS fecha_vencimiento
+      UPDATE inscripciones i
+      SET fecha_inicio = $1::date,
+          fecha_vencimiento = $2::date,
+          estado_inscripcion = CASE
+            WHEN $1::date <= $4::date
+             AND $2::date >= $4::date
+             AND (i.ingresos_disponibles IS NULL OR i.ingresos_disponibles > 0)
+            THEN 'activo'
+            ELSE 'inactivo'
+          END
+      WHERE i.id = ANY($3::int[])
+      RETURNING
+        i.id,
+        TO_CHAR(i.fecha_inicio, 'YYYY-MM-DD') AS fecha_inicio,
+        TO_CHAR(i.fecha_vencimiento, 'YYYY-MM-DD') AS fecha_vencimiento,
+        i.estado_inscripcion
       `,
-      [startDate, expirationDate, inscripcion.id]
+      [startDate, expirationDate, filas, hoyLaPaz()]
     );
-    const updated = result.rows[0];
+    const updated = result.rows.find((r) => r.id === inscripcion.id);
+
+    // Clases con coach: en las fechas nuevas también debe haber cupo
+    for (const id of filas) await comprobarCupo(client, id);
 
     // 3) Registrar movimiento (auditoría) con el motivo
     const descripcion = [
@@ -690,23 +807,19 @@ const updateInscriptionDates = async (
 // ============================================
 // DELETE MEMBER
 // ============================================
-const deleteMember = async (id) => {
+const deleteMember = async (id, usuario) => {
   try {
-    const checkQuery = "SELECT * FROM personas WHERE id = $1 AND estado = 0";
-    const checkResult = await query(checkQuery, [id]);
-
-    if (checkResult.rows.length === 0) {
-      throw new Error("Miembro no encontrado o ya está eliminado");
-    }
+    await verificarClienteEditable(id, usuario);
 
     const result = await query(
-      "UPDATE personas SET estado = 1 WHERE id = $1 AND estado = 0 RETURNING *",
+      "UPDATE personas SET estado = 1 WHERE id = $1 AND estado = 0 RETURNING id",
       [id]
     );
 
     return result.rows[0];
   } catch (error) {
     console.error("Error en deleteMember service:", error);
+    if (error.statusCode) throw error;
     throw new Error(
       `Error al eliminar miembro de la base de datos: ${error.message}`
     );

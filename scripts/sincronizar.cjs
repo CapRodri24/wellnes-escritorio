@@ -52,7 +52,10 @@ function listar(dir, base = dir, salida = []) {
 
 function copiar(nombre, origen) {
   const destino = path.join(RAIZ, nombre)
-  const archivos = archivosGit(origen).filter((f) => !OMITIR[nombre].has(f))
+  const archivos = archivosGit(origen).filter(
+    // Los update-AAAA-MM-DD.sql se ejecutan aparte en la base
+    (f) => !OMITIR[nombre].has(f) && !/^update-.*\.sql$/.test(f)
+  )
   const nuevos = new Set(archivos)
 
   // Borra lo que ya no existe en la web (sin tocar node_modules, dist ni lo propio)

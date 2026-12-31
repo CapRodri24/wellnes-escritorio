@@ -1,4 +1,5 @@
 const employeeService = require("../services/employeeService");
+const { DISCIPLINAS } = require("../utils/disciplinas");
 
 // ============================================
 // HELPER: Serializa errores de Postgres a mensajes legibles
@@ -13,6 +14,10 @@ function buildErrorResponse(error) {
     constraint: error.constraint,
     column: error.column,
   });
+
+  if (error.statusCode) {
+    return { status: error.statusCode, message: error.message };
+  }
 
   if (error.code === "23503") {
     // Foreign key violation
@@ -110,9 +115,21 @@ exports.getEmployees = async (req, res) => {
   }
 };
 
+const CARGOS = [
+  "admin",
+  "recepcionista",
+  "entrenador",
+  "limpieza",
+  "lactobar",
+  ...DISCIPLINAS,
+];
+
 exports.createEmployee = async (req, res) => {
   try {
     const employeeData = req.body;
+    if (employeeData.cargo && !CARGOS.includes(employeeData.cargo)) {
+      return res.status(400).json({ message: "Cargo inválido" });
+    }
 
     // Validaciones básicas
     if (
@@ -174,6 +191,17 @@ exports.updateEmployee = async (req, res) => {
   try {
     const { id } = req.params;
     const employeeData = req.body;
+    if (employeeData.cargo && !CARGOS.includes(employeeData.cargo)) {
+      return res.status(400).json({ message: "Cargo inválido" });
+    }
+    if (
+      Number(id) === Number(req.user.idempleado) &&
+      employeeData.cargo !== "admin"
+    ) {
+      return res
+        .status(400)
+        .json({ message: "No puedes quitarte el cargo de administrador" });
+    }
 
     if (
       !employeeData.nombres ||
@@ -222,6 +250,12 @@ exports.updateEmployee = async (req, res) => {
 
 exports.deleteEmployee = async (req, res) => {
   try {
+    // Evita quedarse sin acceso: nadie se da de baja a sí mismo
+    if (Number(req.params.id) === Number(req.user.idempleado)) {
+      return res
+        .status(400)
+        .json({ message: "No puedes eliminar tu propio usuario" });
+    }
     const { id } = req.params;
     await employeeService.deleteEmployee(id);
     res.status(204).send();
@@ -233,6 +267,12 @@ exports.deleteEmployee = async (req, res) => {
 
 exports.toggleEmployeeStatus = async (req, res) => {
   try {
+    // Evita quedarse sin acceso: nadie se da de baja a sí mismo
+    if (Number(req.params.id) === Number(req.user.idempleado)) {
+      return res
+        .status(400)
+        .json({ message: "No puedes desactivar tu propio usuario" });
+    }
     const { id } = req.params;
     const updatedEmployee = await employeeService.toggleEmployeeStatus(id);
     res.json(updatedEmployee);

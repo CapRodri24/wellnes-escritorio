@@ -1,3 +1,4 @@
+import { fechaDeDia } from "@/lib/fechas";
 import { useState, useEffect, useRef } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -48,6 +49,10 @@ import {
 import { es } from "date-fns/locale";
 import ClientSelection from "./ClientSelection";
 import ServiceSelection from "./ServiceSelection";
+import {
+  HorariosCoachPicker,
+  type HorariosElegidos,
+} from "@/components/HorariosCoachPicker";
 import { useUser } from "@/contexts/UserContext";
 import { useFingerprintEnroll } from "@/hooks/userFingerprintEnroll";
 import {
@@ -109,7 +114,7 @@ function toLocalYMD(date: Date): string {
 }
 
 function diasRestantes(fechaVencimiento: Date | string): number {
-  const fv = new Date(fechaVencimiento);
+  const fv = fechaDeDia(fechaVencimiento);
   fv.setHours(0, 0, 0, 0);
   const hoy = new Date();
   hoy.setHours(0, 0, 0, 0);
@@ -295,6 +300,8 @@ export function RegisterMember() {
   const [qrAmount, setQrAmount] = useState(0);
   const [pagoPlazos, setPagoPlazos] = useState(false);
   const [montoEntregado, setMontoEntregado] = useState(0);
+  // Empieza vacío: el monto lo escribe quien cobra
+  const [entregadoVacio, setEntregadoVacio] = useState(true);
   const [montoPendiente, setMontoPendiente] = useState(0);
   const [activeSubscriptions, setActiveSubscriptions] = useState<
     ActiveSubscription[]
@@ -318,6 +325,12 @@ export function RegisterMember() {
   const [pendingEnrollPersonName, setPendingEnrollPersonName] = useState<
     string | null
   >(null);
+
+  // Coach y horarios elegidos por servicio (pilates, natación...)
+  const [horariosElegidos, setHorariosElegidos] = useState<
+    Record<number, HorariosElegidos>
+  >({});
+  const [refrescoCupos, setRefrescoCupos] = useState(0);
 
   const [allServices, setAllServices] = useState<Service[]>([]);
   const servicesRequestId = useRef(0);
@@ -544,13 +557,13 @@ export function RegisterMember() {
         today.setHours(0, 0, 0, 0);
 
         const active = allSubs.filter((sub) => {
-          const fv = new Date(sub.fechaVencimiento);
+          const fv = fechaDeDia(sub.fechaVencimiento);
           fv.setHours(0, 0, 0, 0);
           return sub.estadoInscripcion === "activo" && !isBefore(fv, today);
         });
 
         const future = allSubs.filter((sub) => {
-          const fi = new Date(sub.fechaInicio);
+          const fi = fechaDeDia(sub.fechaInicio);
           fi.setHours(0, 0, 0, 0);
           return sub.estadoInscripcion === "inactivo" && isAfter(fi, today);
         });
@@ -631,7 +644,7 @@ export function RegisterMember() {
     );
     if (!activeSub) return { hasActive: false, canScheduleFuture: false };
 
-    const expirationDate = new Date(activeSub.fechaVencimiento);
+    const expirationDate = fechaDeDia(activeSub.fechaVencimiento);
     const today = new Date();
     today.setHours(0, 0, 0, 0);
     const exp = new Date(expirationDate);
@@ -1386,6 +1399,7 @@ export function RegisterMember() {
     setLockedServiceIds([]);
     setLockedPersonDates({});
     setPersonActions({});
+    setHorariosElegidos({});
     setDiscountAmount(0);
     setDiscountReason("");
     setDiscountLocked(false);
@@ -1415,11 +1429,18 @@ export function RegisterMember() {
     if (!cashRegisterOpen) return true;
     if (discountAmount > 0 && !discountReason.trim()) return true;
     if (!paymentMethod) return true;
+    if (pagoPlazos && entregadoVacio) return true;
 
     if (hasServicesRequiringPersons && totalPersonsSelected === 0) return true;
 
     for (const s of selectedServices) {
       if (s.requierePersonas > 0 && totalPersonsSelected < s.requierePersonas) {
+        return true;
+      }
+      if (
+        s.clasesPorSemana &&
+        horariosElegidos[s.idServicio]?.ids.length !== s.clasesPorSemana
+      ) {
         return true;
       }
     }
@@ -1482,7 +1503,7 @@ export function RegisterMember() {
         ci: p.ci,
         telefono: p.telefono,
         fechaNacimiento: p.fechaNacimiento
-          ? toLocalYMD(new Date(p.fechaNacimiento))
+          ? toLocalYMD(fechaDeDia(p.fechaNacimiento))
           : null,
       }));
 
@@ -1536,6 +1557,9 @@ export function RegisterMember() {
           precio: service.precio,
           personaIndexes,
           asignaciones,
+          horarioIds: service.clasesPorSemana
+            ? horariosElegidos[service.idServicio]?.ids
+            : undefined,
           sinPersona:
             service.requierePersonas === 0 && personaIndexes.length === 0,
         };
@@ -1589,6 +1613,11 @@ export function RegisterMember() {
         });
       }
     } catch (error: any) {
+      // Pudo llenarse un horario: volver a la pantalla con los cupos de ahora
+      if (selectedServices.some((s) => s.clasesPorSemana)) {
+        setShowConfirmationDialog(false);
+        setRefrescoCupos((n) => n + 1);
+      }
       toast({
         title: "❌ Error",
         description: error.message || "No se pudo completar la inscripción",
@@ -1782,6 +1811,40 @@ export function RegisterMember() {
     );
   };
 
+  const renderHorariosCoach = (service: Service) => {
+    const fechas = Object.values(perPersonDates[service.idServicio] || {});
+    if (!service.clasesPorSemana || !user?.idsucursal || fechas.length === 0) {
+      return null;
+    }
+    const inicios = fechas.map((f) => toLocalYMD(f.startDate)).sort();
+    const fines = fechas.map((f) => toLocalYMD(f.endDate)).sort();
+    return (
+      <div className="ml-7 mt-2 rounded-md border border-border bg-card/60 p-2">
+        <HorariosCoachPicker
+          servicioId={service.idServicio}
+          sucursalId={user.idsucursal}
+          inicio={inicios[0]}
+          fin={fines[fines.length - 1]}
+          personaIds={allPersons
+            .slice(0, service.requierePersonas)
+            .map((p) => p.personaId)
+            .filter((id): id is number => id !== null)}
+          personas={service.requierePersonas}
+          clasesPorSemana={service.clasesPorSemana}
+          elegidos={horariosElegidos[service.idServicio]?.ids || []}
+          onChange={(elegidos) =>
+            setHorariosElegidos((prev) => ({
+              ...prev,
+              [service.idServicio]: elegidos,
+            }))
+          }
+          disabled={!cashRegisterOpen}
+          refresco={refrescoCupos}
+        />
+      </div>
+    );
+  };
+
   if (loadingServices) {
     return (
       <div className="flex items-center justify-center h-64">
@@ -1887,6 +1950,7 @@ export function RegisterMember() {
             )}
             renderPersonDates={renderPersonDatesInServiceCard}
             lockedServiceIds={lockedServiceIds}
+            renderHorarios={renderHorariosCoach}
           />
         </div>
 
@@ -2159,7 +2223,17 @@ export function RegisterMember() {
                       role="switch"
                       id="pagoPlazos"
                       checked={pagoPlazos}
-                      onChange={(e) => setPagoPlazos(e.target.checked)}
+                      onChange={(e) => {
+                        setPagoPlazos(e.target.checked);
+                        if (e.target.checked) {
+                          setMontoEntregado(0);
+                          setEntregadoVacio(true);
+                        }
+                        if (paymentMethod === "mixto") {
+                          setCashAmount(0);
+                          setQrAmount(0);
+                        }
+                      }}
                       disabled={!cashRegisterOpen}
                       className="peer sr-only"
                     />
@@ -2178,14 +2252,24 @@ export function RegisterMember() {
                         type="number"
                         min="0"
                         max={total}
-                        value={montoEntregado || ""}
-                        onChange={(e) =>
+                        value={entregadoVacio ? "" : montoEntregado}
+                        placeholder="Escribe el monto"
+                        onChange={(e) => {
+                          setEntregadoVacio(e.target.value === "");
                           setMontoEntregado(
-                            Math.min(total, parseFloat(e.target.value) || 0)
-                          )
-                        }
+                            Math.max(
+                              0,
+                              Math.min(total, parseFloat(e.target.value) || 0)
+                            )
+                          );
+                        }}
                         className="mt-1"
                       />
+                      {entregadoVacio && (
+                        <p className="mt-1 text-xs text-muted-foreground">
+                          Si no deja nada ahora, escribe 0.
+                        </p>
+                      )}
                     </div>
                     <div>
                       <Label className="text-sm text-foreground">
@@ -2286,6 +2370,11 @@ export function RegisterMember() {
                           <p key={service.idServicio}>
                             <strong>{service.nombre}</strong> - Bs.{" "}
                             {service.precio}
+                            {!!service.clasesPorSemana && (
+                              <span className="block text-muted-foreground">
+                                {horariosElegidos[service.idServicio]?.texto}
+                              </span>
+                            )}
                           </p>
                         ))}
                         <p>

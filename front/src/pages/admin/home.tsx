@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   ArrowRight,
   ArrowUpRight,
+  ChevronDown,
   Clock,
   Facebook,
   Instagram,
@@ -13,8 +14,8 @@ import {
   Scale,
   X,
 } from "lucide-react";
-import wellnessLogo from "@/assets/wellness-logo-dark.png";
-import heroImage from "@/assets/img-wellness/musculacion.jpg";
+import wellnessLogo from "@/assets/wellness-logo-dark.webp";
+import heroImage from "@/assets/img-wellness/musculacion.webp";
 import { cn } from "@/lib/utils";
 import "./landing.css";
 
@@ -38,7 +39,7 @@ const CONTACTO = {
 
 const HORARIOS = [
   {
-    dias: "Lunes - Viernes",
+    dias: "Lunes a Viernes",
     horas: "5:00 AM - 10:00 PM",
     nota: "Acceso completo a todas las áreas",
     numeros: [1, 2, 3, 4, 5],
@@ -94,6 +95,19 @@ const SECCIONES = [
   { id: "tienda", label: "Tienda" },
   { id: "imc", label: "Calcular IMC" },
   { id: "porque-elegirnos", label: "¿Por qué elegirnos?" },
+];
+
+// Franja animada bajo el hero
+const AREAS = [
+  "Fuerza",
+  "Musculación",
+  "Piscina",
+  "Jacuzzi",
+  "Sauna",
+  "Pilates",
+  "Spa",
+  "Hidrogimnasia",
+  "Natación",
 ];
 
 // Día de la semana en Bolivia (0 = domingo)
@@ -156,16 +170,36 @@ export function Home() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
   const [activa, setActiva] = useState<string>("");
+  const progresoRef = useRef<HTMLDivElement>(null);
 
   const hoy = diaLaPaz();
   const horarioHoy = HORARIOS.find((h) => h.numeros.includes(hoy));
 
   // Encabezado sólido al bajar
   useEffect(() => {
-    const onScroll = () => setScrolled(window.scrollY > 24);
+    const onScroll = () => {
+      setScrolled(window.scrollY > 24);
+      // Barra de progreso: se escribe directo en el DOM, sin re-render
+      const max = document.documentElement.scrollHeight - window.innerHeight;
+      if (progresoRef.current) {
+        progresoRef.current.style.transform = `scaleX(${max > 0 ? window.scrollY / max : 0})`;
+      }
+    };
     onScroll();
     window.addEventListener("scroll", onScroll, { passive: true });
     return () => window.removeEventListener("scroll", onScroll);
+  }, []);
+
+  // Las animaciones continuas se detienen cuando no se ven
+  useEffect(() => {
+    if (!("IntersectionObserver" in window)) return;
+    const obs = new IntersectionObserver((entries) => {
+      entries.forEach((e) =>
+        e.target.toggleAttribute("data-fuera", !e.isIntersecting),
+      );
+    });
+    document.querySelectorAll(".wl-continua").forEach((el) => obs.observe(el));
+    return () => obs.disconnect();
   }, []);
 
   // Marca en el menú la sección que se está viendo
@@ -219,10 +253,16 @@ export function Home() {
         className={cn(
           "wl-header fixed inset-x-0 top-0 z-50 border-b",
           scrolled || menuOpen
-            ? "bg-background/85 backdrop-blur-xl border-white/[0.07] shadow-[0_10px_30px_-20px_rgba(0,0,0,0.9)]"
+            ? "bg-background border-white/[0.07] shadow-[0_10px_30px_-20px_rgba(0,0,0,0.9)]"
             : "bg-transparent border-transparent",
         )}
       >
+        <div
+          ref={progresoRef}
+          aria-hidden="true"
+          className="wl-progress absolute inset-x-0 bottom-0 h-[2px] origin-left bg-primary"
+          style={{ transform: "scaleX(0)" }}
+        />
         <div className="container mx-auto flex h-16 items-center justify-between gap-4 px-4 sm:h-[72px]">
           <button
             onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}
@@ -237,7 +277,7 @@ export function Home() {
           </button>
 
           <nav
-            className="hidden items-center gap-1 rounded-full border border-white/[0.07] bg-white/[0.03] p-1 backdrop-blur-md lg:flex"
+            className="hidden items-center gap-1 rounded-full border border-white/[0.07] bg-white/[0.03] p-1 lg:flex"
             aria-label="Secciones"
           >
             {SECCIONES.map((s) => (
@@ -329,11 +369,15 @@ export function Home() {
             src={heroImage}
             alt=""
             aria-hidden="true"
-            className="absolute inset-0 -z-20 h-full w-full object-cover object-center"
+            className="wl-kenburns absolute inset-0 -z-20 h-full w-full object-cover object-center"
           />
           <div className="absolute inset-0 -z-10 bg-[linear-gradient(90deg,hsl(0_0%_4%/0.96)_0%,hsl(0_0%_4%/0.82)_45%,hsl(0_0%_4%/0.55)_100%)]" />
           <div className="absolute inset-x-0 bottom-0 -z-10 h-40 bg-gradient-to-t from-background to-transparent" />
-          <div className="absolute -left-40 top-1/3 -z-10 h-[28rem] w-[28rem] rounded-full bg-primary/20 blur-[120px]" />
+          <div className="wl-float wl-continua absolute -left-[23rem] top-[calc(33%-13rem)] -z-10 h-[54rem] w-[54rem] opacity-20" />
+          <div
+            className="wl-float wl-continua absolute -right-[19rem] -bottom-[8.5rem] -z-10 h-[40rem] w-[40rem] opacity-10"
+            style={{ animationDelay: "-6s" }}
+          />
 
           <div className="container mx-auto grid min-h-[100svh] items-center gap-10 px-4 pb-16 pt-28 lg:grid-cols-[1.15fr_0.85fr] lg:gap-16 lg:pb-24 lg:pt-32">
             <div className="max-w-2xl">
@@ -346,7 +390,24 @@ export function Home() {
               >
                 Supera tus
                 <br />
-                <span className="text-primary">límites</span>
+                <span className="wl-shine-text wl-continua relative inline-block">
+                  límites
+                  <svg
+                    aria-hidden="true"
+                    viewBox="0 0 300 20"
+                    preserveAspectRatio="none"
+                    className="wl-trazo absolute -bottom-2 left-0 h-[0.14em] w-full text-primary"
+                  >
+                    <path
+                      d="M3 14 C 80 4, 200 2, 297 9"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="5"
+                      strokeLinecap="round"
+                      pathLength={1}
+                    />
+                  </svg>
+                </span>
               </h1>
               <p
                 className="wl-rise mt-6 max-w-lg text-base leading-relaxed text-white/75 sm:text-lg"
@@ -361,7 +422,7 @@ export function Home() {
                 className="wl-rise mt-8 flex flex-wrap gap-3"
                 style={{ animationDelay: "260ms" }}
               >
-                <button onClick={() => irA("planes")} className="wl-btn wl-btn-primary">
+                <button onClick={() => irA("planes")} className="wl-btn wl-btn-primary wl-btn-shine">
                   Ver planes
                   <ArrowRight className="h-4 w-4" />
                 </button>
@@ -383,7 +444,7 @@ export function Home() {
                 {horarioHoy && (
                   <span className="wl-chip">
                     <span className="relative flex h-2 w-2">
-                      <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-60 motion-reduce:hidden" />
+                      <span className="absolute inline-flex h-full w-full wl-continua animate-ping rounded-full bg-emerald-400 opacity-60 motion-reduce:hidden" />
                       <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-400" />
                     </span>
                     Hoy: {horarioHoy.horas}
@@ -405,7 +466,40 @@ export function Home() {
               <UneteAhora />
             </div>
           </div>
+
+          {/* Indicador para bajar (solo pantallas altas) */}
+          <button
+            onClick={() => irA("planes")}
+            aria-label="Bajar a los planes"
+            className="wl-bounce wl-continua absolute bottom-6 left-1/2 hidden -translate-x-1/2 flex-col items-center gap-1 text-[10px] font-bold uppercase tracking-[0.25em] text-white/50 transition-colors hover:text-white lg:flex"
+          >
+            Desliza
+            <ChevronDown className="h-4 w-4" />
+          </button>
         </section>
+
+        {/* ================= FRANJA ANIMADA ================= */}
+        {/* El contenedor recorta la franja inclinada para que no genere scroll lateral */}
+        <div aria-hidden="true" className="relative z-10 -my-6 overflow-hidden py-6">
+        <div className="-ml-[5%] w-[110%] -rotate-[1.5deg] border-y border-primary/40 bg-primary py-3 shadow-[0_20px_50px_-20px_hsl(353_74%_47%/0.7)] sm:py-4">
+          <div className="wl-marquee wl-continua flex w-max">
+            {[0, 1].map((copia) => (
+              <div key={copia} className="flex shrink-0 items-center">
+                {AREAS.map((a) => (
+                  <span
+                    key={a}
+                    className="wl-display flex items-center whitespace-nowrap px-5 text-2xl font-extrabold text-primary-foreground sm:px-8 sm:text-4xl"
+                  >
+                    {a}
+                    <span className="ml-10 text-primary-foreground/50 sm:ml-16">✦</span>
+                  </span>
+                ))}
+              </div>
+            ))}
+          </div>
+        </div>
+        </div>
+
 
         {/* ================= SECCIONES ================= */}
         <Reveal id="planes">
@@ -426,7 +520,7 @@ export function Home() {
 
         {/* ================= LLAMADO FINAL ================= */}
         <section className="container mx-auto px-4 pb-20">
-          <div className="wl-grain relative isolate overflow-hidden rounded-[1.75rem] border border-primary/25 bg-[radial-gradient(120%_140%_at_0%_0%,hsl(353_74%_47%/0.35),transparent_55%),linear-gradient(180deg,hsl(0_0%_9%),hsl(0_0%_6%))] px-6 py-12 sm:px-12 sm:py-16">
+          <div className="wl-cta-border wl-continua wl-grain relative isolate overflow-hidden rounded-[1.75rem] border border-primary/25 bg-[radial-gradient(120%_140%_at_0%_0%,hsl(353_74%_47%/0.35),transparent_55%),linear-gradient(180deg,hsl(0_0%_9%),hsl(0_0%_6%))] px-6 py-12 sm:px-12 sm:py-16">
             <div className="flex flex-col items-start justify-between gap-8 md:flex-row md:items-end">
               <div>
                 <p className="wl-eyebrow">Tu momento es ahora</p>
@@ -436,7 +530,7 @@ export function Home() {
                   <span className="text-primary">es falta de decisión</span>
                 </h2>
               </div>
-              <button onClick={irAConsulta} className="wl-btn wl-btn-primary shrink-0">
+              <button onClick={irAConsulta} className="wl-btn wl-btn-primary wl-btn-shine wl-pulse wl-continua shrink-0">
                 Inscribirse
                 <ArrowRight className="h-4 w-4" />
               </button>

@@ -68,7 +68,7 @@ class PlanesService {
           ) AS "specificDaysRaw"
         FROM servicios s
         LEFT JOIN horarios_servicio hs ON s.id = hs.servicio_id
-        WHERE s.estado IN (0, 1, 2)
+        WHERE s.estado IN (0, 1)
         GROUP BY s.id
         ORDER BY s.nombre
       `);
@@ -122,6 +122,31 @@ class PlanesService {
             ),
             '[]'::json
           ) AS sucursales,
+          s.clases_por_semana AS "clasesPorSemana",
+          -- Horarios por coach que se muestran en la web
+          COALESCE(
+            (
+              SELECT json_agg(
+                json_build_object(
+                  'id', hc.id,
+                  'coachId', hc.empleado_id,
+                  'coach', CONCAT(p.nombres, ' ', p.apellidos),
+                  'sucursal', suc.nombre,
+                  'dia', hc.dia_semana,
+                  'inicio', TO_CHAR(hc.hora_inicio, 'HH24:MI'),
+                  'fin', TO_CHAR(hc.hora_fin, 'HH24:MI')
+                ) ORDER BY p.nombres, p.apellidos, hc.dia_semana, hc.hora_inicio
+              )
+              FROM horarios_coach hc
+              INNER JOIN empleados e ON e.id = hc.empleado_id AND e.estado = 1
+              INNER JOIN personas p ON p.id = e.persona_id
+              INNER JOIN sucursales suc ON suc.id = hc.sucursal_id AND suc.estado = 1
+              WHERE hc.servicio_id = s.id
+                AND hc.estado = 1
+                AND s.clases_por_semana IS NOT NULL
+            ),
+            '[]'::json
+          ) AS "horariosCoach",
           (COUNT(hs.id) > 0) AS "hasTimeRange",
           MIN(hs.hora_inicio)::text AS "startTime",
           MAX(hs.hora_fin)::text AS "endTime",
@@ -223,8 +248,8 @@ class PlanesService {
           tipo_duracion = $5,
           cantidad_duracion = $6,
           multisucursal = $7,
-          estado = $8
-        WHERE id = $9
+          estado = COALESCE($8, estado)
+        WHERE id = $9 AND estado IN (0, 1)
         RETURNING id, nombre
         `,
         [
@@ -235,7 +260,9 @@ class PlanesService {
           planData.tipoDuracion,
           planData.cantidadDuracion,
           planData.multisucursal || false,
-          planData.estado || 1,
+          [0, 1].includes(Number(planData.estado ?? NaN))
+            ? Number(planData.estado)
+            : null,
           id,
         ]
       );
@@ -278,7 +305,7 @@ class PlanesService {
         WHEN estado = 1 THEN 0 
         ELSE 1 
       END
-      WHERE id = $1
+      WHERE id = $1 AND estado IN (0, 1)
       RETURNING id, nombre, estado
       `,
       [id]
@@ -438,6 +465,7 @@ class PlanesService {
       LEFT JOIN producto_sucursal ps ON p.id = ps.producto_id
       WHERE p.id = $1
         AND p.estado = 1
+        AND p.landing = TRUE
       GROUP BY p.id
       `,
       [id]

@@ -3,13 +3,10 @@ import { useState, useEffect, useRef } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import {
-  MapPin,
   Building2,
-  Calendar,
+  CalendarDays,
   Users,
   Tag,
-  CheckCircle,
-  XCircle,
   FileText,
   Loader2,
   Clock,
@@ -19,6 +16,8 @@ import {
   ArrowRight,
   Info,
 } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { HorariosPlanDialog } from "@/components/HorariosPlanDialog";
 import { cn } from "@/lib/utils";
 import { getPlanesActivos, type Plan } from "@/api/PlanesApi";
 
@@ -51,6 +50,7 @@ const NOMBRES_DIAS_CORTOS: Record<string, string> = {
 export function Planes() {
   const [planes, setPlanes] = useState<Plan[]>([]);
   const [loadingPlanes, setLoadingPlanes] = useState(true);
+  const [planHorarios, setPlanHorarios] = useState<Plan | null>(null);
   const [hoveredCard, setHoveredCard] = useState<string | null>(null);
   const [currentIndexPlanes, setCurrentIndexPlanes] = useState(0);
   const [isMobile, setIsMobile] = useState(false);
@@ -60,11 +60,16 @@ export function Planes() {
   const isDraggingPlanes = useRef(false);
   const startXPlanes = useRef(0);
   const scrollLeftPlanes = useRef(0);
+  const scrollRafPlanes = useRef<number | null>(null);
 
   // Detectar si es móvil
   useEffect(() => {
+    // Táctil (aunque sea tablet ancha) = sin auto-scroll ni arrastre con mouse
     const checkMobile = () => {
-      setIsMobile(window.innerWidth < 768);
+      setIsMobile(
+        window.innerWidth < 768 ||
+          window.matchMedia("(hover: none), (pointer: coarse)").matches,
+      );
     };
     checkMobile();
     window.addEventListener("resize", checkMobile);
@@ -172,10 +177,13 @@ export function Planes() {
   // ============================================
   // DRAG HANDLERS PLANES
   // ============================================
-  const handleMouseDownPlanes = (e: React.MouseEvent) => {
+  // Solo mouse: en táctil se usa el deslizamiento nativo del navegador
+  const handleMouseDownPlanes = (e: React.PointerEvent) => {
+    if (e.pointerType !== "mouse") return;
     const ref = carruselPlanesRef.current;
     if (!ref) return;
     isDraggingPlanes.current = true;
+    ref.style.scrollSnapType = "none";
     startXPlanes.current = e.pageX - ref.offsetLeft;
     scrollLeftPlanes.current = ref.scrollLeft;
     pauseAutoScrollPlanes();
@@ -183,8 +191,8 @@ export function Planes() {
     ref.style.userSelect = "none";
   };
 
-  const handleMouseMovePlanes = (e: React.MouseEvent) => {
-    if (!isDraggingPlanes.current) return;
+  const handleMouseMovePlanes = (e: React.PointerEvent) => {
+    if (e.pointerType !== "mouse" || !isDraggingPlanes.current) return;
     const ref = carruselPlanesRef.current;
     if (!ref) return;
     e.preventDefault();
@@ -194,11 +202,13 @@ export function Planes() {
   };
 
   const handleMouseUpPlanes = () => {
+    if (!isDraggingPlanes.current) return;
     isDraggingPlanes.current = false;
     const ref = carruselPlanesRef.current;
     if (ref) {
       ref.style.cursor = "grab";
       ref.style.removeProperty("user-select");
+      ref.style.removeProperty("scroll-snap-type");
     }
     if (!isMobile) setTimeout(resumeAutoScrollPlanes, 3000);
   };
@@ -231,10 +241,10 @@ export function Planes() {
   // RENDER
   // ============================================
   return (
-    <section className="py-20 sm:py-28 relative overflow-hidden">
+    <section className="pt-20 pb-12 sm:pt-28 sm:pb-16 relative overflow-hidden">
 
       <div className="container mx-auto px-4 relative z-10">
-        <div className="mb-8 sm:mb-12">
+        <div>
           {/* Header */}
           <div className="mb-10 flex flex-col gap-4 sm:mb-12 md:flex-row md:items-end md:justify-between">
             <div>
@@ -290,18 +300,23 @@ export function Planes() {
               {/* Carrusel */}
               <div
                 ref={carruselPlanesRef}
-                className="flex gap-4 sm:gap-6 overflow-x-auto pb-6 scrollbar-hide pt-4 cursor-grab select-none snap-x snap-mandatory md:snap-none"
+                className="wl-carrusel -mx-4 flex gap-4 overflow-x-auto px-4 pb-6 pt-4 scrollbar-hide select-none snap-x snap-mandatory scroll-px-4 sm:gap-6 md:mx-0 md:cursor-grab md:px-0 md:scroll-px-0 md:snap-none"
                 onMouseEnter={() => !isMobile && pauseAutoScrollPlanes()}
                 onMouseLeave={() => {
                   if (isMobile) return;
                   if (isDraggingPlanes.current) handleMouseUpPlanes();
                   if (!isDraggingPlanes.current) resumeAutoScrollPlanes();
                 }}
-                onMouseDown={handleMouseDownPlanes}
-                onMouseMove={handleMouseMovePlanes}
-                onMouseUp={handleMouseUpPlanes}
+                onPointerDown={handleMouseDownPlanes}
+                onPointerMove={handleMouseMovePlanes}
+                onPointerUp={handleMouseUpPlanes}
+                onPointerCancel={handleMouseUpPlanes}
                 onTouchStart={pauseAutoScrollPlanes}
                 onScroll={() => {
+                  // Un cálculo por cuadro: evita re-renderizar en cada evento al deslizar
+                  if (scrollRafPlanes.current !== null) return;
+                  scrollRafPlanes.current = requestAnimationFrame(() => {
+                  scrollRafPlanes.current = null;
                   const ref = carruselPlanesRef.current;
                   if (!ref) return;
                   const cards = Array.from(ref.children) as HTMLElement[];
@@ -317,6 +332,7 @@ export function Planes() {
                     }
                   });
                   setCurrentIndexPlanes(closestIndex);
+                  });
                 }}
               >
                 {planes.map((plan) => (
@@ -326,6 +342,7 @@ export function Planes() {
                     hoveredCard={hoveredCard}
                     setHoveredCard={setHoveredCard}
                     getPlanColor={getPlanColor}
+                    onVerHorarios={setPlanHorarios}
                   />
                 ))}
               </div>
@@ -357,6 +374,12 @@ export function Planes() {
           )}
         </div>
       </div>
+
+      {/* Fuera del carrusel: así sus clics no lo arrastran */}
+      <HorariosPlanDialog
+        plan={planHorarios}
+        onClose={() => setPlanHorarios(null)}
+      />
 
       <style>{`
         .scrollbar-hide {
@@ -393,6 +416,7 @@ interface PlanCardProps {
   hoveredCard: string | null;
   setHoveredCard: (id: string | null) => void;
   getPlanColor: (plan: Plan) => string;
+  onVerHorarios: (plan: Plan) => void;
 }
 
 function PlanCard({
@@ -400,6 +424,7 @@ function PlanCard({
   hoveredCard,
   setHoveredCard,
   getPlanColor,
+  onVerHorarios,
 }: PlanCardProps) {
   const color = getPlanColor(plan);
   // All plans use primary (yellow) now
@@ -450,8 +475,10 @@ function PlanCard({
           ? "-translate-y-1 border-primary/50 " + colorClasses.glow
           : "hover:border-border"
       )}
-      onMouseEnter={() => setHoveredCard(plan.id.toString())}
-      onMouseLeave={() => setHoveredCard(null)}
+      onPointerEnter={(e) =>
+        e.pointerType === "mouse" && setHoveredCard(plan.id.toString())
+      }
+      onPointerLeave={() => setHoveredCard(null)}
     >
       {/* Barra superior de color */}
       <div className={cn("h-1 bg-gradient-to-r", colorClasses.gradient)} />
@@ -580,50 +607,17 @@ function PlanCard({
           </div>
         )}
 
-        {/* Sucursales */}
-        <div className="space-y-2.5 mt-auto pt-2">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-1.5 text-sm text-foreground">
-              <MapPin className={cn("h-4 w-4", colorClasses.icon)} />
-              <span className="font-semibold">Sucursales</span>
-            </div>
-            <span
-              className={cn(
-                "text-xs font-bold px-2 py-0.5 rounded-full border",
-                colorClasses.bg,
-                colorClasses.text,
-                colorClasses.border
-              )}
-            >
-              {plan.sucursales.length}
-            </span>
-          </div>
-
-          <p className="text-[11px] text-muted-foreground italic leading-relaxed">
-            {plan.multisucursal
-              ? "Accede a todas las sucursales con este plan"
-              : "Válido para la sucursal seleccionada"}
-          </p>
-
-          <div className="flex flex-col gap-1.5 max-h-[88px] overflow-y-auto pr-1 scrollbar-thin">
-            {plan.sucursales.map((sucursal) => (
-              <div
-                key={sucursal.id}
-                className={cn(
-                  "px-2.5 py-1.5 rounded-md text-xs flex items-center gap-2 transition-all duration-200",
-                  colorClasses.bg,
-                  colorClasses.text
-                )}
-              >
-                {sucursal.disponible ? (
-                  <CheckCircle className="h-3 w-3 flex-shrink-0" />
-                ) : (
-                  <XCircle className="h-3 w-3 flex-shrink-0 opacity-60" />
-                )}
-                <span className="truncate font-medium">{sucursal.nombre}</span>
-              </div>
-            ))}
-          </div>
+        {/* Horarios y coaches */}
+        <div className="!mt-auto pt-4">
+          <Button
+            type="button"
+            variant="outline"
+            className="h-11 w-full border-primary/40 bg-primary/10 font-semibold hover:bg-primary hover:text-primary-foreground"
+            onClick={() => onVerHorarios(plan)}
+          >
+            <CalendarDays className="mr-2 h-4 w-4" aria-hidden />
+            Ver horarios
+          </Button>
         </div>
       </CardContent>
     </Card>

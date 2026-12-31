@@ -12,6 +12,7 @@ const {
 const { limpiarCacheUsuarios } = require("./src/middleware/loginmiddleware");
 const {
   startInscripcionesCron,
+  estadosAlDiaMiddleware,
 } = require("./src/jobs/updateInscripcionesEstados");
 
 const app = express();
@@ -44,7 +45,7 @@ const corsOptions = {
     }
 
     const msg = `El origen ${origin} no tiene permiso de acceso.`;
-    return callback(new Error(msg), false);
+    return callback(Object.assign(new Error(msg), { status: 403 }), false);
   },
   credentials: true,
   methods: ["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"],
@@ -73,6 +74,10 @@ app.use((req, res, next) => {
   }
   next();
 });
+
+// Estados de inscripciones al día (la primera petición de cada día los
+// recalcula: Render duerme el servidor y el cron de madrugada se pierde)
+app.use("/api", estadosAlDiaMiddleware);
 
 // Rutas
 const loginRoutes = require("./src/routes/loginroutes");
@@ -154,6 +159,17 @@ if (process.env.STATIC_DIR) {
 
 // Manejador de errores global
 app.use((err, req, res, next) => {
+  // Errores de la petición (JSON inválido, muy grande, origen no permitido)
+  const status = Number(err.status || err.statusCode);
+  if (status >= 400 && status < 500) {
+    const message =
+      status === 413
+        ? "El archivo o los datos son demasiado grandes"
+        : status === 403
+          ? "Origen no permitido"
+          : "Solicitud inválida";
+    return res.status(status).json({ success: false, message, error: message });
+  }
   console.error(err.stack);
   res.status(500).json({
     success: false,
